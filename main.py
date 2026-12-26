@@ -1396,6 +1396,7 @@ with engine.connect() as conn:
 app = FastAPI(title="CRYPT Cloud Internet Node", version="3.1.0")
 origins = [
     "https://class-net-p.vercel.app",  # Ton frontend Vercel en production
+    "https://crypt-entreprise.onrender.com",  # CRYPT Command Center hébergé sur le service Identity Ink
     "https://klgaby440-lang.github.io", # Class-Ink Suivi sur GitHub Pages
     "http://localhost:3000",            # Pour tes tests locaux
     "http://localhost:5173",            # Pour Vite / React local
