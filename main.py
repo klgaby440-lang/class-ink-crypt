@@ -2922,6 +2922,90 @@ def crypt_console_identity_llink_batch_status(
     )
 
 
+
+
+@app.get("/api/crypt-console/think/accounts")
+def crypt_console_think_accounts(
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    _admin: dict = Depends(require_crypt_admin),
+):
+    return _crypt_remote_json(
+        "Think", THINK_CONSOLE_API_URL, THINK_CONSOLE_SERVICE_TOKEN,
+        "/api/internal/crypt-console/accounts",
+        params={"query": query, "limit": max(1, min(int(limit or 100), 200)), "offset": max(0, int(offset or 0))},
+    )
+
+
+@app.get("/api/crypt-console/classink/accounts")
+def crypt_console_classink_accounts(
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    _admin: dict = Depends(require_crypt_admin),
+):
+    """Comptes locaux d'établissement et d'enseignants, sans secrets ni profils d'élèves."""
+    term = str(query or "").strip()
+    if term and len(term) < 3:
+        raise HTTPException(status_code=422, detail="Saisis au moins 3 caractères pour rechercher.")
+    limit = max(1, min(int(limit or 100), 200))
+    offset = max(0, min(int(offset or 0), 100000))
+    schools_q = db.query(SchoolInformation).order_by(SchoolInformation.name_school.asc())
+    teachers_q = db.query(Teacher).order_by(Teacher.full_name.asc())
+    if term:
+        pattern = "%" + term.replace("%", "\\%").replace("_", "\\_") + "%"
+        schools_q = schools_q.filter(or_(
+            SchoolInformation.school_id.ilike(pattern, escape="\\"),
+            SchoolInformation.name_school.ilike(pattern, escape="\\"),
+            SchoolInformation.email.ilike(pattern, escape="\\"),
+        ))
+        teachers_q = teachers_q.filter(or_(
+            Teacher.teacher_code.ilike(pattern, escape="\\"),
+            Teacher.email.ilike(pattern, escape="\\"),
+            Teacher.full_name.ilike(pattern, escape="\\"),
+            Teacher.school_id.ilike(pattern, escape="\\"),
+        ))
+    schools = schools_q.offset(offset).limit(limit + 1).all()
+    teachers = teachers_q.offset(offset).limit(limit + 1).all()
+    return {
+        "status": True,
+        "data": {
+            "schools": [{
+                "product": "PrimeInk",
+                "account_type": "school",
+                "account_id": row.school_id,
+                "name": row.name_school,
+                "email": row.email,
+                "is_active": not bool(row.is_locked),
+                "city": row.city,
+                "created_at": None,
+                "linked_ink_id": None,
+            } for row in schools[:limit]],
+            "teachers": [{
+                "product": "ClassInk",
+                "account_type": "teacher",
+                "account_id": row.teacher_code or row.email,
+                "name": row.full_name,
+                "email": row.email,
+                "is_active": str(row.status or "").lower() not in ("suspendu", "suspended", "inactive"),
+                "school_id": row.school_id,
+                "school_access_verified": bool(row.school_access_verified),
+                "created_at": None,
+                "linked_ink_id": None,
+            } for row in teachers[:limit]],
+            "pagination": {
+                "limit_per_type": limit,
+                "offset": offset,
+                "schools_has_more": len(schools) > limit,
+                "teachers_has_more": len(teachers) > limit,
+            },
+            "note": "Les comptes locaux ClassInk/PrimeInk ne sont pas fusionnés à un INK ID sans liaison CRYPT vérifiée. Les profils d'élèves ne sont pas des comptes de connexion et ne sont pas listés ici.",
+        },
+    }
+
+
 @app.get("/api/crypt-console/identity-directory")
 def crypt_console_identity_directory(
     query: str = "",
