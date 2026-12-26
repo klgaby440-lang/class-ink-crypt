@@ -127,3 +127,60 @@ def test_crypt_noop_wake_route_does_not_require_database_or_auth(ecosystem_conso
     client, _headers = ecosystem_console
     response = client.get("/api/wake")
     assert response.status_code == 204
+
+
+def test_console_proxies_central_and_think_account_directories(ecosystem_console, monkeypatch):
+    client, headers = ecosystem_console
+    monkeypatch.setattr(main, "CRYPT_IDENTITY_API_URL", "https://identity.example.test")
+    monkeypatch.setattr(main, "CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN", "identity-service-token-" + ("x" * 32))
+    captured = []
+
+    def fake_remote(service, base, token, path, **kwargs):
+        captured.append((service, base, token, path, kwargs))
+        return {"status": True, "data": [{"crypt_id": "INK_TEST", "linked_accounts": []}], "pagination": {"has_more": False}}
+
+    monkeypatch.setattr(main, "_crypt_remote_json", fake_remote)
+    directory = client.get(
+        "/api/crypt-console/identity-directory?query=Alice&limit=25&offset=5",
+        headers=headers,
+    )
+    assert directory.status_code == 200, directory.text
+    assert directory.json()["data"][0]["crypt_id"] == "INK_TEST"
+    assert captured[-1][0:4] == (
+        "Identité CRYPT", "https://identity.example.test",
+        main.CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN,
+        "/api/v1/internal/crypt-console/accounts",
+    )
+    assert captured[-1][4]["params"] == {"query": "Alice", "limit": 25, "offset": 5}
+
+    think = client.get("/api/crypt-console/think/accounts?limit=30&offset=10", headers=headers)
+    assert think.status_code == 200, think.text
+    assert captured[-1][3] == "/api/internal/crypt-console/accounts"
+    assert captured[-1][4]["params"]["offset"] == 10
+
+
+def test_console_proxies_batch_llink_status_and_manageink_store_directory(ecosystem_console, monkeypatch):
+    client, headers = ecosystem_console
+    captured = []
+
+    def fake_remote(service, base, token, path, **kwargs):
+        captured.append((service, path, kwargs))
+        return {"status": True, "data": [{"think_id": "THK-ABCDEF123456", "firebase": {"exists": True}}]}
+
+    monkeypatch.setattr(main, "_crypt_remote_json", fake_remote)
+    llink = client.post(
+        "/api/crypt-console/identities/llink-status",
+        headers=headers,
+        json={"think_ids": ["THK-ABCDEF123456"]},
+    )
+    assert llink.status_code == 200, llink.text
+    assert captured[-1][1] == "/api/internal/crypt-console/users/status"
+
+    monkeypatch.setattr(main, "_manageink_console_stores", lambda **_kwargs: {
+        "status": "ok",
+        "stores": [{"store_id": "store-1", "owner_crypt_id": "INK_TEST", "members": []}],
+        "pagination": {"has_more": False},
+    })
+    stores = client.get("/api/crypt-console/manageink/stores", headers=headers)
+    assert stores.status_code == 200, stores.text
+    assert stores.json()["data"]["stores"][0]["owner_crypt_id"] == "INK_TEST"
