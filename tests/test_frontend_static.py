@@ -1325,3 +1325,8 @@ process.stdout.write(JSON.stringify({
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_crypt_console_render_origin_is_allowed_by_cors():
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert '"https://crypt-entreprise.onrender.com"' in source
