@@ -402,6 +402,11 @@ MANAGEINK_CONSOLE_API_URL = os.getenv(
     "MANAGEINK_CONSOLE_API_URL", "https://manageink.onrender.com"
 ).strip().rstrip("/")
 MANAGEINK_CONSOLE_SERVICE_TOKEN = os.getenv("MANAGEINK_CONSOLE_SERVICE_TOKEN", "").strip()
+CRYPT_IDENTITY_API_URL = os.getenv(
+    "CRYPT_IDENTITY_API_URL", "https://crypt-enterprise.onrender.com"
+).strip().rstrip("/")
+CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN = os.getenv("CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN", "").strip()
+
 
 # ---------------------------------------------------------
 # 2. MODÈLES DE BASE DE DONNÉES ENRICHIS
@@ -2842,6 +2847,181 @@ def crypt_console_ecosystem(
             "snapshot_at": now.isoformat() + "Z",
         },
     }
+
+
+
+
+def _manageink_console_stores(query: str = "", limit: int = 100, offset: int = 0) -> dict:
+    if not MANAGEINK_CONSOLE_API_URL:
+        raise HTTPException(status_code=503, detail="URL ManageInk non configurée.")
+    if len(MANAGEINK_CONSOLE_SERVICE_TOKEN) < 32:
+        raise HTTPException(status_code=503, detail="Jeton de supervision ManageInk non configuré.")
+    try:
+        with httpx.Client(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+            response = client.get(
+                MANAGEINK_CONSOLE_API_URL + "/api/platform/console/stores",
+                headers={
+                    "X-ManageInk-Platform-Key": MANAGEINK_CONSOLE_SERVICE_TOKEN,
+                    "Accept": "application/json",
+                    "Cache-Control": "no-store",
+                },
+                params={"query": query, "limit": max(1, min(int(limit or 100), 200)), "offset": max(0, int(offset or 0))},
+            )
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail", "")
+            except Exception:
+                detail = ""
+            status_code = response.status_code if response.status_code in (401, 403, 404, 422, 503) else 502
+            raise HTTPException(status_code=status_code, detail=f"ManageInk : {str(detail or 'service indisponible')[:240]}")
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("status") != "ok":
+            raise HTTPException(status_code=502, detail="Réponse de répertoire ManageInk invalide.")
+        return payload
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Délai dépassé pour ManageInk.")
+    except httpx.RequestError:
+        raise HTTPException(status_code=502, detail="Impossible de joindre ManageInk.")
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Réponse JSON invalide de ManageInk.")
+
+
+@app.get("/api/crypt-console/manageink/stores")
+def crypt_console_manageink_stores(
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    _admin: dict = Depends(require_crypt_admin),
+):
+    data = _manageink_console_stores(query=query, limit=limit, offset=offset)
+    _crypt_audit(db, "manageink_store_directory_viewed", "ManageInk", {
+        "returned": len(data.get("stores") or []),
+        "query_used": bool(str(query or "").strip()),
+        "offset": max(0, int(offset or 0)),
+    })
+    db.commit()
+    return {"status": True, "data": data}
+
+
+@app.post("/api/crypt-console/identities/llink-status")
+def crypt_console_identity_llink_batch_status(
+    payload: dict,
+    _admin: dict = Depends(require_crypt_admin),
+):
+    think_ids = payload.get("think_ids")
+    if not isinstance(think_ids, list) or len(think_ids) > 200:
+        raise HTTPException(status_code=422, detail="think_ids doit être une liste de 1 à 200 identifiants.")
+    return _crypt_remote_json(
+        "Llink", LLINK_CONSOLE_API_URL, LLINK_CONSOLE_SERVICE_TOKEN,
+        "/api/internal/crypt-console/users/status",
+        method="POST",
+        payload={"think_ids": think_ids},
+    )
+
+
+
+
+@app.get("/api/crypt-console/think/accounts")
+def crypt_console_think_accounts(
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    _admin: dict = Depends(require_crypt_admin),
+):
+    return _crypt_remote_json(
+        "Think", THINK_CONSOLE_API_URL, THINK_CONSOLE_SERVICE_TOKEN,
+        "/api/internal/crypt-console/accounts",
+        params={"query": query, "limit": max(1, min(int(limit or 100), 200)), "offset": max(0, int(offset or 0))},
+    )
+
+
+@app.get("/api/crypt-console/classink/accounts")
+def crypt_console_classink_accounts(
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    _admin: dict = Depends(require_crypt_admin),
+):
+    """Comptes locaux d'établissement et d'enseignants, sans secrets ni profils d'élèves."""
+    term = str(query or "").strip()
+    if term and len(term) < 3:
+        raise HTTPException(status_code=422, detail="Saisis au moins 3 caractères pour rechercher.")
+    limit = max(1, min(int(limit or 100), 200))
+    offset = max(0, min(int(offset or 0), 100000))
+    schools_q = db.query(SchoolInformation).order_by(SchoolInformation.name_school.asc())
+    teachers_q = db.query(Teacher).order_by(Teacher.full_name.asc())
+    if term:
+        pattern = "%" + term.replace("%", "\\%").replace("_", "\\_") + "%"
+        schools_q = schools_q.filter(or_(
+            SchoolInformation.school_id.ilike(pattern, escape="\\"),
+            SchoolInformation.name_school.ilike(pattern, escape="\\"),
+            SchoolInformation.email.ilike(pattern, escape="\\"),
+        ))
+        teachers_q = teachers_q.filter(or_(
+            Teacher.teacher_code.ilike(pattern, escape="\\"),
+            Teacher.email.ilike(pattern, escape="\\"),
+            Teacher.full_name.ilike(pattern, escape="\\"),
+            Teacher.school_id.ilike(pattern, escape="\\"),
+        ))
+    schools = schools_q.offset(offset).limit(limit + 1).all()
+    teachers = teachers_q.offset(offset).limit(limit + 1).all()
+    return {
+        "status": True,
+        "data": {
+            "schools": [{
+                "product": "PrimeInk",
+                "account_type": "school",
+                "account_id": row.school_id,
+                "name": row.name_school,
+                "email": row.email,
+                "is_active": not bool(row.is_locked),
+                "city": row.city,
+                "created_at": None,
+                "linked_ink_id": None,
+            } for row in schools[:limit]],
+            "teachers": [{
+                "product": "ClassInk",
+                "account_type": "teacher",
+                "account_id": row.teacher_code or row.email,
+                "name": row.full_name,
+                "email": row.email,
+                "is_active": str(row.status or "").lower() not in ("suspendu", "suspended", "inactive"),
+                "school_id": row.school_id,
+                "school_access_verified": bool(row.school_access_verified),
+                "created_at": None,
+                "linked_ink_id": None,
+            } for row in teachers[:limit]],
+            "pagination": {
+                "limit_per_type": limit,
+                "offset": offset,
+                "schools_has_more": len(schools) > limit,
+                "teachers_has_more": len(teachers) > limit,
+            },
+            "note": "Les comptes locaux ClassInk/PrimeInk ne sont pas fusionnés à un INK ID sans liaison CRYPT vérifiée. Les profils d'élèves ne sont pas des comptes de connexion et ne sont pas listés ici.",
+        },
+    }
+
+
+@app.get("/api/crypt-console/identity-directory")
+def crypt_console_identity_directory(
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    _admin: dict = Depends(require_crypt_admin),
+):
+    if not CRYPT_IDENTITY_API_URL:
+        raise HTTPException(status_code=503, detail="URL de l'identité CRYPT non configurée.")
+    if len(CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN) < 32:
+        raise HTTPException(status_code=503, detail="Jeton de l'identité CRYPT non configuré.")
+    return _crypt_remote_json(
+        "Identité CRYPT", CRYPT_IDENTITY_API_URL, CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN,
+        "/api/v1/internal/crypt-console/accounts",
+        params={"query": query, "limit": max(1, min(int(limit or 100), 200)), "offset": max(0, int(offset or 0))},
+    )
 
 
 @app.get("/api/crypt-console/identities")
