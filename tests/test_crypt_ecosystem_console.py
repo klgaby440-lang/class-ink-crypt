@@ -184,3 +184,39 @@ def test_console_proxies_batch_llink_status_and_manageink_store_directory(ecosys
     stores = client.get("/api/crypt-console/manageink/stores", headers=headers)
     assert stores.status_code == 200, stores.text
     assert stores.json()["data"]["stores"][0]["owner_crypt_id"] == "INK_TEST"
+
+
+def test_crypt_service_health_reports_check_time_and_response_latency(monkeypatch):
+    class FakeResponse:
+        is_success = True
+        status_code = 200
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, _url):
+            return FakeResponse()
+
+    monkeypatch.setattr(main.httpx, "Client", FakeClient)
+    result = main._crypt_service_health("Think", "https://think.example.test")
+
+    assert result["status"] == "online"
+    assert result["http_status"] == 200
+    assert isinstance(result["response_ms"], (int, float))
+    assert result["response_ms"] >= 0
+    assert result["checked_at"].endswith("Z")
+
+
+def test_crypt_service_health_marks_missing_url_without_latency():
+    result = main._crypt_service_health("Think", "")
+
+    assert result["status"] == "not_configured"
+    assert result["response_ms"] is None
+    assert result["checked_at"].endswith("Z")
