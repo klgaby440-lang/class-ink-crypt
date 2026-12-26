@@ -8,6 +8,8 @@ import main
 @pytest.fixture
 def ecosystem_console(monkeypatch):
     monkeypatch.setattr(main, "CRYPT_CONSOLE_ADMIN_KEY", "ci-global-crypt-console-key")
+    monkeypatch.setattr(main, "CRYPT_IDENTITY_API_URL", "")
+    monkeypatch.setattr(main, "CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN", "")
     monkeypatch.setattr(main, "ADMIN_API_KEY", "")
     monkeypatch.setattr(main, "THINK_CONSOLE_API_URL", "")
     monkeypatch.setattr(main, "THINK_CONSOLE_SERVICE_TOKEN", "")
