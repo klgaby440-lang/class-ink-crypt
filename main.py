@@ -2699,8 +2699,22 @@ def crypt_console_manageink_overview(
 
 
 def _crypt_service_health(service_name: str, base_url: str) -> dict:
+    """Vérifie le point de santé public et mesure sa latence sans exposer d'URL interne."""
+    checked_at = datetime.utcnow().isoformat() + "Z"
     if not base_url:
-        return {"name": service_name, "status": "not_configured", "message": "URL absente"}
+        return {
+            "name": service_name,
+            "status": "not_configured",
+            "message": "URL absente",
+            "checked_at": checked_at,
+            "response_ms": None,
+        }
+
+    started_at = datetime.utcnow()
+
+    def elapsed_ms() -> float:
+        return round(max(0.0, (datetime.utcnow() - started_at).total_seconds() * 1000), 1)
+
     try:
         with httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
             response = client.get(base_url + ("/health" if service_name == "Think" else "/"))
@@ -2709,11 +2723,25 @@ def _crypt_service_health(service_name: str, base_url: str) -> dict:
             "status": "online" if response.is_success else "degraded",
             "http_status": response.status_code,
             "message": "Réponse reçue" if response.is_success else "Le service a répondu avec une erreur",
+            "checked_at": checked_at,
+            "response_ms": elapsed_ms(),
         }
     except httpx.TimeoutException:
-        return {"name": service_name, "status": "offline", "message": "Délai dépassé"}
+        return {
+            "name": service_name,
+            "status": "offline",
+            "message": "Délai dépassé",
+            "checked_at": checked_at,
+            "response_ms": elapsed_ms(),
+        }
     except httpx.RequestError:
-        return {"name": service_name, "status": "offline", "message": "Serveur injoignable"}
+        return {
+            "name": service_name,
+            "status": "offline",
+            "message": "Serveur injoignable",
+            "checked_at": checked_at,
+            "response_ms": elapsed_ms(),
+        }
 
 
 
@@ -2765,6 +2793,8 @@ def crypt_console_ecosystem(
         "status": "online",
         "management": "connected",
         "message": "Base CRYPT et données opérationnelles ClassInk accessibles",
+        "checked_at": now.isoformat() + "Z",
+        "health_scope": "API CRYPT et base opérationnelle",
         "metrics": {
             "schools": db.query(SchoolInformation).count(),
             "teachers": db.query(Teacher).count(),
@@ -2817,7 +2847,10 @@ def crypt_console_ecosystem(
         "management": "not_configured",
         "message": "Connexion de supervision ManageInk non configurée",
         "metrics": {},
+        "checked_at": now.isoformat() + "Z",
+        "response_ms": None,
     }
+    manageink_started_at = datetime.utcnow()
     try:
         overview = _manageink_console_overview()
         # The detailed product catalogue is loaded only in the ManageInk page.
@@ -2831,6 +2864,7 @@ def crypt_console_ecosystem(
             "management": "connected",
             "message": "API ManageInk et agrégats anonymisés accessibles",
             "metrics": manage_metrics,
+            "response_ms": round(max(0.0, (datetime.utcnow() - manageink_started_at).total_seconds() * 1000), 1),
         })
     except HTTPException as exc:
         manageink.update({
@@ -2838,6 +2872,7 @@ def crypt_console_ecosystem(
                      "offline" if exc.status_code in (502, 504) else "degraded",
             "management": "not_configured" if exc.status_code == 503 else "unavailable",
             "message": exc.detail,
+            "response_ms": round(max(0.0, (datetime.utcnow() - manageink_started_at).total_seconds() * 1000), 1),
         })
 
     return {
