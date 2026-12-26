@@ -34,8 +34,10 @@ def test_global_ecosystem_dashboard_reports_all_four_products_and_classink_modul
     response = client.get("/api/crypt-console/ecosystem", headers=headers)
     assert response.status_code == 200, response.text
     apps = response.json()["data"]["apps"]
-    assert [row["name"] for row in apps] == ["Llink", "Think", "ManageInk", "ClassInk"]
+    assert [row["name"] for row in apps] == ["Identity Ink", "Llink", "Think", "ManageInk", "ClassInk"]
     by_name = {row["name"]: row for row in apps}
+    assert by_name["Identity Ink"]["status"] == "not_configured"
+    assert by_name["Identity Ink"]["management"] == "not_configured"
     assert by_name["ClassInk"]["status"] == "online"
     assert by_name["ClassInk"]["management"] == "connected"
     assert set(by_name["ClassInk"]["metrics"]["modules"]) == {"primeink", "classink", "suivi", "manager"}
