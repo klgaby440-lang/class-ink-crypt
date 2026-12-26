@@ -8,6 +8,8 @@ import main
 @pytest.fixture
 def ecosystem_console(monkeypatch):
     monkeypatch.setattr(main, "CRYPT_CONSOLE_ADMIN_KEY", "ci-global-crypt-console-key")
+    monkeypatch.setattr(main, "CRYPT_IDENTITY_API_URL", "")
+    monkeypatch.setattr(main, "CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN", "")
     monkeypatch.setattr(main, "ADMIN_API_KEY", "")
     monkeypatch.setattr(main, "THINK_CONSOLE_API_URL", "")
     monkeypatch.setattr(main, "THINK_CONSOLE_SERVICE_TOKEN", "")
@@ -34,8 +36,10 @@ def test_global_ecosystem_dashboard_reports_all_four_products_and_classink_modul
     response = client.get("/api/crypt-console/ecosystem", headers=headers)
     assert response.status_code == 200, response.text
     apps = response.json()["data"]["apps"]
-    assert [row["name"] for row in apps] == ["Llink", "Think", "ManageInk", "ClassInk"]
+    assert [row["name"] for row in apps] == ["Identity Ink", "Llink", "Think", "ManageInk", "ClassInk"]
     by_name = {row["name"]: row for row in apps}
+    assert by_name["Identity Ink"]["status"] == "not_configured"
+    assert by_name["Identity Ink"]["management"] == "not_configured"
     assert by_name["ClassInk"]["status"] == "online"
     assert by_name["ClassInk"]["management"] == "connected"
     assert set(by_name["ClassInk"]["metrics"]["modules"]) == {"primeink", "classink", "suivi", "manager"}
@@ -184,3 +188,39 @@ def test_console_proxies_batch_llink_status_and_manageink_store_directory(ecosys
     stores = client.get("/api/crypt-console/manageink/stores", headers=headers)
     assert stores.status_code == 200, stores.text
     assert stores.json()["data"]["stores"][0]["owner_crypt_id"] == "INK_TEST"
+
+
+def test_crypt_service_health_reports_check_time_and_response_latency(monkeypatch):
+    class FakeResponse:
+        is_success = True
+        status_code = 200
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, _url):
+            return FakeResponse()
+
+    monkeypatch.setattr(main.httpx, "Client", FakeClient)
+    result = main._crypt_service_health("Think", "https://think.example.test")
+
+    assert result["status"] == "online"
+    assert result["http_status"] == 200
+    assert isinstance(result["response_ms"], (int, float))
+    assert result["response_ms"] >= 0
+    assert result["checked_at"].endswith("Z")
+
+
+def test_crypt_service_health_marks_missing_url_without_latency():
+    result = main._crypt_service_health("Think", "")
+
+    assert result["status"] == "not_configured"
+    assert result["response_ms"] is None
+    assert result["checked_at"].endswith("Z")
