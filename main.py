@@ -2875,10 +2875,22 @@ def crypt_console_ecosystem(
             "response_ms": round(max(0.0, (datetime.utcnow() - manageink_started_at).total_seconds() * 1000), 1),
         })
 
+    identity = _crypt_service_health("Identity Ink", CRYPT_IDENTITY_API_URL)
+    try:
+        _crypt_remote_json(
+            "Identité CRYPT", CRYPT_IDENTITY_API_URL, CRYPT_IDENTITY_CONSOLE_SERVICE_TOKEN,
+            "/api/v1/internal/crypt-console/accounts",
+            params={"query": "", "limit": 1, "offset": 0},
+        )
+        identity["management"] = "connected"
+    except HTTPException as exc:
+        identity["management"] = "not_configured" if exc.status_code == 503 else "unavailable"
+        identity["management_message"] = exc.detail
+
     return {
         "status": True,
         "data": {
-            "apps": [llink, think, manageink, classink],
+            "apps": [identity, llink, think, manageink, classink],
             "snapshot_at": now.isoformat() + "Z",
         },
     }
